@@ -1,0 +1,57 @@
+
+<!doctype html>
+<html>
+<head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>FHE KeyVault (Mock)</title>
+<style>body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:24px;max-width:860px}input,button,textarea{font-size:14px;padding:8px;width:100%}textarea{height:140px}</style>
+</head>
+<body>
+<h2>FHE KeyVault (Mock)</h2>
+<p>Client-side AES-GCM encryption. Server stores ciphertext only. A mock sum accumulates values with a mask.</p>
+<label>Server URL</label><input id="url" value="http://localhost:8788">
+<label>Blob ID</label><input id="blob" value="intent-1">
+<label>Intent JSON</label><textarea id="intent">{ "action":"swap","amount":123 }</textarea>
+<button id="save">Encrypt & Upload</button>
+<button id="load">Fetch & Decrypt</button>
+<label>Sum value</label><input id="sumv" value="5">
+<label>Mask (client secret)</label><input id="mask" value="7">
+<button id="add">Add to masked sum</button>
+<pre id="out"></pre>
+<script type="module">
+async function genKey(){ return crypto.subtle.generateKey({name:'AES-GCM',length:256}, true, ['encrypt','decrypt']); }
+async function encrypt(key, data){
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({name:'AES-GCM', iv}, key, data);
+  return { iv: Array.from(iv), ct: Array.from(new Uint8Array(ct)) };
+}
+async function decrypt(key, iv, ct){
+  const pt = await crypto.subtle.decrypt({name:'AES-GCM', iv:new Uint8Array(iv)}, key, new Uint8Array(ct));
+  return new TextDecoder().decode(pt);
+}
+
+let key = await genKey();
+
+document.getElementById('save').onclick = async () => {
+  const url = document.getElementById('url').value; const id = document.getElementById('blob').value;
+  const data = new TextEncoder().encode(document.getElementById('intent').value);
+  const enc = await encrypt(key, data);
+  const r = await fetch(url + '/blob/' + encodeURIComponent(id), { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(enc) });
+  document.getElementById('out').textContent = 'uploaded: ' + (await r.text());
+};
+
+document.getElementById('load').onclick = async () => {
+  const url = document.getElementById('url').value; const id = document.getElementById('blob').value;
+  const r = await fetch(url + '/blob/' + encodeURIComponent(id)); const enc = await r.json();
+  const plain = await decrypt(key, enc.iv, enc.ct);
+  document.getElementById('out').textContent = 'decrypted: ' + plain;
+};
+
+document.getElementById('add').onclick = async () => {
+  const url = document.getElementById('url').value;
+  const value = Number(document.getElementById('sumv').value); const mask = Number(document.getElementById('mask').value);
+  const r = await fetch(url + '/sum/add', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ value, mask }) });
+  const js = await r.json();
+  document.getElementById('out').textContent = 'maskedSum (server): ' + js.maskedSum + '\nclient-estimate (subtract mask once per op): ' + (js.maskedSum - mask);
+};
+</script>
+</body></html>
